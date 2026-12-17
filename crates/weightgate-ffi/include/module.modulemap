@@ -1,0 +1,4 @@
+module WeightgateFFI {
+    header "weightgate.h"
+    export *
+}

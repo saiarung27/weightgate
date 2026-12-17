@@ -15,7 +15,10 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
-use weightgate::{verify_receipt, Gate, ReceiptSigner, TrustedKey};
+use weightgate::{verify_receipt, Gate, PendingReceipt, ReceiptSigner, TrustedKey};
+
+#[cfg(feature = "jni")]
+mod jni_api;
 
 /// The model passed: load it.
 pub const WG_OK: i32 = 0;
@@ -259,6 +262,130 @@ pub unsafe extern "C" fn wg_receipt_verify(
         unsafe { put(result_json_out, json.to_string()) };
         rc
     })
+}
+
+/// Checks a model and prepares a receipt body to be signed later by a
+/// platform key (two-step receipts). Returns WG_OK / WG_REFUSED like
+/// `wg_gate_check`. `pending_token_out` receives an opaque token for
+/// `wg_receipt_message` and `wg_receipt_finish`.
+#[no_mangle]
+pub unsafe extern "C" fn wg_gate_check_for_receipt(
+    gate: *const WgGate,
+    model_path: *const c_char,
+    signature_path: *const c_char,
+    context_json: *const c_char,
+    result_json_out: *mut *mut c_char,
+    pending_token_out: *mut *mut c_char,
+) -> i32 {
+    guarded(|| {
+        // SAFETY: forwarded caller contract.
+        let (Some(g), Some(m), Some(s)) =
+            (unsafe { gate.as_ref() }, unsafe { str_arg(model_path) }, unsafe { str_arg(signature_path) })
+        else {
+            return WG_ERR_ARG;
+        };
+        let ctx = match unsafe { context_arg(context_json) } {
+            Some(c) => c,
+            None => return WG_ERR_ARG,
+        };
+        match g.0.check_for_receipt(m, s, &ctx) {
+            Ok((result, pending)) => {
+                let (rc, json) = outcome_json(&result);
+                unsafe {
+                    put(result_json_out, json);
+                    put(pending_token_out, pending.to_token());
+                }
+                rc
+            }
+            Err(e) => {
+                unsafe {
+                    put(
+                        result_json_out,
+                        serde_json::json!({ "outcome": "refused", "code": e.code(), "detail": e.to_string() })
+                            .to_string(),
+                    )
+                };
+                WG_ERR_RECEIPT
+            }
+        }
+    })
+}
+
+/// The exact bytes to sign for a pending receipt (ECDSA P-256 / SHA-256).
+/// Free `*msg_out` with `wg_bytes_free(*msg_out, *len_out)`.
+#[no_mangle]
+pub unsafe extern "C" fn wg_receipt_message(
+    pending_token: *const c_char,
+    msg_out: *mut *mut u8,
+    len_out: *mut usize,
+) -> i32 {
+    guarded(|| {
+        // SAFETY: forwarded caller contract.
+        let Some(t) = (unsafe { str_arg(pending_token) }) else { return WG_ERR_ARG };
+        if msg_out.is_null() || len_out.is_null() {
+            return WG_ERR_ARG;
+        }
+        let Ok(p) = PendingReceipt::from_token(t) else { return WG_ERR_ARG };
+        let boxed: Box<[u8]> = p.message().into_boxed_slice();
+        unsafe {
+            *len_out = boxed.len();
+            *msg_out = Box::into_raw(boxed).cast::<u8>();
+        }
+        WG_OK
+    })
+}
+
+/// Frees bytes returned by `wg_receipt_message`. NULL is ignored.
+#[no_mangle]
+pub unsafe extern "C" fn wg_bytes_free(p: *mut u8, len: usize) {
+    if !p.is_null() {
+        // SAFETY: p/len came from a Box<[u8]> leaked by this library.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, len)) });
+    }
+}
+
+/// Finishes a pending receipt with the platform's signature over the
+/// message (DER or raw r||s) and the signing key's DER SubjectPublicKeyInfo.
+/// Returns WG_OK and the DSSE envelope JSON, or WG_ERR_RECEIPT (with the
+/// reason in `receipt_json_out`) if the signature does not verify.
+#[no_mangle]
+pub unsafe extern "C" fn wg_receipt_finish(
+    pending_token: *const c_char,
+    spki_der: *const u8,
+    spki_der_len: usize,
+    signature: *const u8,
+    signature_len: usize,
+    receipt_json_out: *mut *mut c_char,
+) -> i32 {
+    guarded(|| {
+        // SAFETY: forwarded caller contract.
+        let Some(t) = (unsafe { str_arg(pending_token) }) else { return WG_ERR_ARG };
+        if spki_der.is_null() || signature.is_null() {
+            return WG_ERR_ARG;
+        }
+        let (spki, sig) = unsafe {
+            (std::slice::from_raw_parts(spki_der, spki_der_len), std::slice::from_raw_parts(signature, signature_len))
+        };
+        let Ok(p) = PendingReceipt::from_token(t) else { return WG_ERR_ARG };
+        match p.finish(spki, sig) {
+            Ok(env) => {
+                unsafe { put(receipt_json_out, env) };
+                WG_OK
+            }
+            Err(e) => {
+                unsafe { put(receipt_json_out, serde_json::json!({ "error": e.to_string() }).to_string()) };
+                WG_ERR_RECEIPT
+            }
+        }
+    })
+}
+
+unsafe fn context_arg(context_json: *const c_char) -> Option<BTreeMap<String, String>> {
+    if context_json.is_null() {
+        return Some(BTreeMap::new());
+    }
+    // SAFETY: forwarded caller contract.
+    unsafe { str_arg(context_json) }.and_then(|j| serde_json::from_str(j).ok())
 }
 
 /// Frees a string returned by this library. NULL is ignored.

@@ -218,6 +218,21 @@ impl Gate {
     }
 }
 
+impl Gate {
+    /// Like [`Gate::check`], and also returns the receipt body to sign
+    /// later (see [`PendingReceipt`]).
+    pub fn check_for_receipt(
+        &self,
+        model: impl AsRef<Path>,
+        signature: impl AsRef<Path>,
+        context: &BTreeMap<String, String>,
+    ) -> Result<(Result<Report>, PendingReceipt)> {
+        let (result, facts) = self.check_with_facts(model.as_ref(), signature.as_ref());
+        let pending = prepare(&result, facts.sha256, self.policy_sha256(), context, SystemTime::now())?;
+        Ok((result, pending))
+    }
+}
+
 fn method_name(m: Method) -> &'static str {
     match m {
         Method::Files => "files",
@@ -248,6 +263,85 @@ pub fn issue(
     signer: &dyn ReceiptSigner,
     now: SystemTime,
 ) -> Result<String> {
+    let pending = prepare(result, signature_sha256, policy_sha256, context, now)?;
+    let sig = signer.sign(&pending.message()).map_err(Error::Receipt)?;
+    pending.finish(&signer.public_key_spki_der(), &sig)
+}
+
+/// A receipt body waiting for a signature from a platform key.
+///
+/// Use this when signing can't happen inside a callback, for example an
+/// Android Keystore key that needs a biometric prompt: get
+/// [`PendingReceipt::message`], sign it with ECDSA P-256 / SHA-256 however
+/// the platform allows, then call [`PendingReceipt::finish`]. To carry it
+/// across an FFI boundary, use [`PendingReceipt::to_token`] and
+/// [`PendingReceipt::from_token`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingReceipt {
+    payload: Vec<u8>,
+}
+
+impl PendingReceipt {
+    /// The exact bytes to sign (the DSSE pre-authentication encoding).
+    pub fn message(&self) -> Vec<u8> {
+        bundle::pae(IN_TOTO_PAYLOAD_TYPE, &self.payload)
+    }
+
+    /// The receipt body (an in-toto statement, JSON).
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
+    /// An opaque string form, for passing through FFI.
+    pub fn to_token(&self) -> String {
+        base64::engine::general_purpose::STANDARD.encode(&self.payload)
+    }
+
+    /// Parses [`PendingReceipt::to_token`] output.
+    pub fn from_token(token: &str) -> Result<Self> {
+        let payload = bundle::decode_b64("receipt token", token).map_err(|e| Error::Receipt(e.to_string()))?;
+        // Refuse anything that is not a weightgate receipt body.
+        let st: Statement = serde_json::from_slice(&payload)
+            .map_err(|e| Error::Receipt(format!("receipt token is not a receipt body: {e}")))?;
+        if st.predicate_type != RECEIPT_PREDICATE_TYPE {
+            return Err(Error::Receipt("receipt token is not a weightgate receipt body".into()));
+        }
+        Ok(PendingReceipt { payload })
+    }
+
+    /// Wraps the signed body in a DSSE envelope. `signature` is ECDSA P-256
+    /// over [`PendingReceipt::message`], DER or raw 64-byte `r || s`, and
+    /// must verify under `signer_spki_der` (checked here, so a platform key
+    /// wired up wrong fails now rather than at audit time).
+    pub fn finish(&self, signer_spki_der: &[u8], signature: &[u8]) -> Result<String> {
+        let key = TrustedKey::from_spki_der("receipt-signer", signer_spki_der)
+            .map_err(|_| Error::Receipt("receipt signer's public key is not a valid SubjectPublicKeyInfo".into()))?;
+        if !key.is_p256() {
+            return Err(Error::Receipt("receipt signer must use ECDSA P-256".into()));
+        }
+        let sig = normalize_sig(signature.to_vec())?;
+        let message = self.message();
+        if !key.verify_der(&message, sig.as_bytes()) {
+            return Err(Error::Receipt("receipt signature does not verify under the signer's own public key".into()));
+        }
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let env = Envelope {
+            payload: b64.encode(&self.payload),
+            payload_type: IN_TOTO_PAYLOAD_TYPE.to_owned(),
+            signatures: vec![EnvelopeSig { keyid: key.spki_sha256_hex(), sig: b64.encode(sig.as_bytes()) }],
+        };
+        serde_json::to_string(&env).map_err(|e| Error::Receipt(e.to_string()))
+    }
+}
+
+/// Builds the receipt body for a decision without signing it.
+pub fn prepare(
+    result: &Result<Report>,
+    signature_sha256: Option<[u8; 32]>,
+    policy_sha256: &str,
+    context: &BTreeMap<String, String>,
+    now: SystemTime,
+) -> Result<PendingReceipt> {
     let sig_hex = signature_sha256.map(hex::encode);
     let (subject, predicate_core) = match result {
         Ok(r) => (
@@ -311,27 +405,7 @@ pub fn issue(
         },
     };
     let payload = serde_json::to_vec(&statement).map_err(|e| Error::Receipt(e.to_string()))?;
-    let message = bundle::pae(IN_TOTO_PAYLOAD_TYPE, &payload);
-
-    let spki = signer.public_key_spki_der();
-    let key = TrustedKey::from_spki_der("receipt-signer", &spki)
-        .map_err(|_| Error::Receipt("receipt signer's public key is not a valid SubjectPublicKeyInfo".into()))?;
-    if !key.is_p256() {
-        return Err(Error::Receipt("receipt signer must use ECDSA P-256".into()));
-    }
-    let sig = normalize_sig(signer.sign(&message).map_err(Error::Receipt)?)?;
-    // Catch a misconfigured platform signer (wrong key, wrong hash) here,
-    // not when someone later tries to verify the receipt.
-    if !key.verify_der(&message, sig.as_bytes()) {
-        return Err(Error::Receipt("receipt signature does not verify under the signer's own public key".into()));
-    }
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let env = Envelope {
-        payload: b64.encode(&payload),
-        payload_type: IN_TOTO_PAYLOAD_TYPE.to_owned(),
-        signatures: vec![EnvelopeSig { keyid: key.spki_sha256_hex(), sig: b64.encode(sig.as_bytes()) }],
-    };
-    serde_json::to_string(&env).map_err(|e| Error::Receipt(e.to_string()))
+    Ok(PendingReceipt { payload })
 }
 
 /// A receipt that verified.

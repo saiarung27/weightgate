@@ -1,3 +1,5 @@
 /target
 /.venv
 *.profraw
+/bindings/swift/WeightgateFFI.xcframework
+/bindings/swift/.build

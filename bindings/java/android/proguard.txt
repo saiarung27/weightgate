@@ -1,0 +1,4 @@
+# weightgate: the native library looks these classes and methods up by name
+# (JNI), so R8/ProGuard must not rename or remove them.
+-keep class io.github.saiarung27.weightgate.** { *; }
+-keepclasseswithmembernames class * { native <methods>; }

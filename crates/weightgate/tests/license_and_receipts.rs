@@ -164,3 +164,36 @@ fn platform_signer_shapes() {
     // Receipts must be P-256 (the curve phone keystores support).
     assert!(SoftwareSigner::from_pkcs8_pem(&priv_pem("p384")).is_err());
 }
+
+/// Two-step receipts: the platform signs outside any callback (for example
+/// after a biometric prompt), then the receipt is finished.
+#[test]
+fn two_step_receipt() {
+    use p256::ecdsa::signature::Signer as _;
+    use p256::pkcs8::{DecodePrivateKey, EncodePublicKey};
+    use weightgate::PendingReceipt;
+    let g = gate(&["p256"]);
+    let ctx = BTreeMap::from([("app".to_owned(), "x".to_owned())]);
+    let (result, pending) = g.check_for_receipt(fx("models/dir-model"), fx("sigs/dir-model.p256.sig"), &ctx).unwrap();
+    result.unwrap();
+
+    // Round-trip through the FFI token form.
+    let pending = PendingReceipt::from_token(&pending.to_token()).unwrap();
+    let sk = p256::ecdsa::SigningKey::from_pkcs8_pem(&priv_pem("other-p256")).unwrap();
+    let spki = sk.verifying_key().to_public_key_der().unwrap();
+    let sig: p256::ecdsa::Signature = sk.sign(&pending.message());
+    let env = pending.finish(spki.as_bytes(), sig.to_der().as_bytes()).unwrap();
+    let v = verify_receipt(env.as_bytes(), &receipt_key()).unwrap();
+    assert_eq!(v.predicate.outcome, "loaded");
+    assert_eq!(v.predicate.context, ctx);
+
+    // A signature from another key, or over other bytes, is refused.
+    let other = p256::ecdsa::SigningKey::from_pkcs8_pem(&priv_pem("p256")).unwrap();
+    let bad: p256::ecdsa::Signature = other.sign(&pending.message());
+    assert!(pending.finish(spki.as_bytes(), bad.to_der().as_bytes()).is_err());
+    let bad: p256::ecdsa::Signature = sk.sign(b"something else");
+    assert!(pending.finish(spki.as_bytes(), bad.to_der().as_bytes()).is_err());
+    // Tokens that are not receipt bodies are refused.
+    assert!(PendingReceipt::from_token("not base64!").is_err());
+    assert!(PendingReceipt::from_token("e30=").is_err()); // "{}"
+}

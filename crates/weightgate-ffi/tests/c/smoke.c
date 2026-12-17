@@ -66,6 +66,24 @@ int main(int argc, char **argv) {
     CHECK(strstr(json, "integrity_mismatch") != NULL);
     wg_string_free(json);
 
+    /* Two-step receipt: token, message bytes, and a bad signature refused. */
+    char *token = NULL;
+    json = NULL;
+    CHECK(wg_gate_check_for_receipt(gate, model, sig, "{\"app\":\"c\"}", &json, &token) == WG_REFUSED);
+    CHECK(token != NULL);
+    uint8_t *msg = NULL;
+    size_t msg_len = 0;
+    CHECK(wg_receipt_message(token, &msg, &msg_len) == WG_OK);
+    CHECK(msg_len > 7 && memcmp(msg, "DSSEv1 ", 7) == 0);
+    wg_bytes_free(msg, msg_len);
+    uint8_t junk[8] = {0};
+    char *receipt = NULL;
+    CHECK(wg_receipt_finish(token, junk, sizeof junk, junk, sizeof junk, &receipt) == WG_ERR_RECEIPT);
+    wg_string_free(receipt);
+    wg_string_free(token);
+    wg_string_free(json);
+    CHECK(wg_receipt_message("not a token", &msg, &msg_len) == WG_ERR_ARG);
+
     CHECK(wg_gate_check(gate, NULL, sig, NULL) == WG_ERR_ARG);
     CHECK(wg_gate_new("{\"version\":1}", &err) == NULL && err != NULL);
     wg_string_free(err);

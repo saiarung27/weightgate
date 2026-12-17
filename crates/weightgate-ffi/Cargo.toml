@@ -13,8 +13,16 @@ name = "weightgate_ffi"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
+jni = { version = "0.22.5", optional = true }
 serde_json = "1.0.157"
-weightgate = { version = "0.1.0", path = "../weightgate" }
+weightgate = { version = "0.1.0", path = "../weightgate", default-features = false }
+
+[features]
+default = ["keyless"]
+# Sigstore keyless signatures (adds the aws-lc crypto library).
+keyless = ["weightgate/keyless"]
+# Java/Kotlin entry points for Android (and JVM tests).
+jni = ["dep:jni"]
 
 [dev-dependencies]
 p256 = { version = "0.14.0", features = ["ecdsa", "pkcs8", "pem"] }

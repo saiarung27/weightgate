@@ -89,6 +89,37 @@ int32_t wg_gate_check_and_sign(const wg_gate *gate, const char *model_path,
                                char **receipt_json_out);
 
 /*
+ * Two-step receipts, for platform keys that can't sign inside a callback
+ * (for example behind a biometric prompt):
+ *   1. wg_gate_check_for_receipt: verdict + opaque pending token
+ *   2. wg_receipt_message: the bytes to sign (ECDSA P-256 / SHA-256)
+ *   3. wg_receipt_finish: the platform signature -> signed receipt
+ * Returns like wg_gate_check (WG_OK / WG_REFUSED), or WG_ERR_RECEIPT if no
+ * receipt body could be built.
+ */
+int32_t wg_gate_check_for_receipt(const wg_gate *gate, const char *model_path,
+                                  const char *signature_path,
+                                  const char *context_json,
+                                  char **result_json_out,
+                                  char **pending_token_out);
+
+/* The bytes to sign. Free with wg_bytes_free(*msg_out, *len_out). */
+int32_t wg_receipt_message(const char *pending_token, uint8_t **msg_out,
+                           size_t *len_out);
+
+/* Frees bytes returned by wg_receipt_message. NULL is ignored. */
+void wg_bytes_free(uint8_t *p, size_t len);
+
+/*
+ * Finishes a pending receipt. `signature` (DER or raw r||s) must verify
+ * under `spki_der` (DER SubjectPublicKeyInfo, P-256); checked here. Returns
+ * WG_OK and the envelope JSON, or WG_ERR_RECEIPT with the reason.
+ */
+int32_t wg_receipt_finish(const char *pending_token, const uint8_t *spki_der,
+                          size_t spki_der_len, const uint8_t *signature,
+                          size_t signature_len, char **receipt_json_out);
+
+/*
  * Verifies a receipt against a PEM public key. Returns WG_OK if it verifies,
  * WG_REFUSED if it does not, WG_ERR_ARG for bad input.
  */
