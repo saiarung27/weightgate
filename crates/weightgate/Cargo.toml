@@ -1,0 +1,30 @@
+[package]
+name = "weightgate"
+description = "Verify OpenSSF-signed AI models on the device before they load: signature, exact file set, license policy, signed load receipts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["model-signing", "openssf", "sigstore", "supply-chain", "on-device"]
+categories = ["cryptography", "authentication"]
+
+[dependencies]
+base64 = "0.23.1"
+blake3 = { version = "1.8.9", default-features = false, features = ["std", "pure"] }
+hex = "0.4.3"
+p256 = { version = "0.14.0", features = ["ecdsa", "pkcs8", "pem"] }
+p384 = { version = "0.14.0", features = ["ecdsa", "pkcs8", "pem"] }
+p521 = { version = "0.14.1", features = ["ecdsa", "pkcs8", "pem"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

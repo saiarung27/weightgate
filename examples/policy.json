@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "trusted_keys": [
+    {
+      "id": "example-release-key",
+      "pem": "-----BEGIN PUBLIC KEY-----\nREPLACE-WITH-YOUR-KEY\n-----END PUBLIC KEY-----\n"
+    }
+  ],
+  "license": {
+    "allow": ["apache-2.0", "mit", "llama3.2"],
+    "deny": ["cc-by-nc-4.0"],
+    "on_missing": "deny"
+  },
+  "allow_unsigned_files": false
+}

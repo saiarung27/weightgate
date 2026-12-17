@@ -1,0 +1,79 @@
+{
+  "generator": "model-signing 1.1.1",
+  "cases": [
+    {
+      "signature": "sigs/dir-model.p256.sig",
+      "model": "models/dir-model",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": true
+    },
+    {
+      "signature": "sigs/dir-model.p384.sig",
+      "model": "models/dir-model",
+      "key": "keys/p384.pub.pem",
+      "reference_verifies": true
+    },
+    {
+      "signature": "sigs/dir-model.p521.sig",
+      "model": "models/dir-model",
+      "key": "keys/p521.pub.pem",
+      "reference_verifies": true
+    },
+    {
+      "signature": "sigs/dir-model.blake3.sig",
+      "model": "models/dir-model",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": true
+    },
+    {
+      "signature": "sigs/dir-model.shards.sig",
+      "model": "models/dir-model",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": false,
+      "reference_error": "TypeError: 'float' object cannot be interpreted as an integer"
+    },
+    {
+      "signature": "sigs/dir-model.blake3-shards-requested.sig",
+      "model": "models/dir-model",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": true
+    },
+    {
+      "signature": "sigs/tiny-apache.gguf.sig",
+      "model": "models/single/tiny-apache.gguf",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": true
+    },
+    {
+      "signature": "sigs/tiny-llama.gguf.sig",
+      "model": "models/single/tiny-llama.gguf",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": true
+    },
+    {
+      "signature": "sigs/tiny-nolicense.gguf.sig",
+      "model": "models/single/tiny-nolicense.gguf",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": true
+    },
+    {
+      "signature": "sigs/tiny.safetensors.sig",
+      "model": "models/single/tiny.safetensors",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": true
+    },
+    {
+      "signature": "sigs/tiny-apache.gguf.shards.sig",
+      "model": "models/single/tiny-apache.gguf",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": false,
+      "reference_error": "TypeError: 'float' object cannot be interpreted as an integer"
+    },
+    {
+      "signature": "models/with-sig-inside/model.sig",
+      "model": "models/with-sig-inside",
+      "key": "keys/p256.pub.pem",
+      "reference_verifies": true
+    }
+  ]
+}

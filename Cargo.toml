@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/weightgate", "crates/weightgate-cli", "crates/weightgate-ffi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+repository = "https://github.com/saiarung27/weightgate"
+authors = ["Sai Arun Gunuganti"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "unwind"
