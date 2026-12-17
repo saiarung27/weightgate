@@ -3,3 +3,6 @@
 *.profraw
 /bindings/swift/WeightgateFFI.xcframework
 /bindings/swift/.build
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts

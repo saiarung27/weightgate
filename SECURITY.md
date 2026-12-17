@@ -10,7 +10,8 @@ Include the model layout, the signature, the policy and what weightgate returned
 
 ## What counts
 
-- Any way to get `Ok` / `WG_OK` for a model that does not exactly match a signature from a trusted key: content, file set or shard layout.
+- Any way to get `Ok` / `WG_OK` for a model that does not exactly match a signature from a trusted key or trusted Sigstore identity: content, file set or shard layout.
+- Any way for a keyless signature from an identity or OIDC issuer the policy does not list to pass.
 - Any way to make weightgate open, read or report on a file outside the model folder.
 - A license claim in the report that did not come from the signed bytes.
 - A receipt that verifies but misstates the decision, or a receipt for a model that wasn't checked.

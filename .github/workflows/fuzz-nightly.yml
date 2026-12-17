@@ -1,0 +1,30 @@
+name: Fuzz (nightly)
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [bundle, keyless_bundle, manifest, license, receipt, policy]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - run: fuzz/seed.sh
+      - name: fuzz ${{ matrix.target }} for 20 minutes with AddressSanitizer
+        working-directory: fuzz
+        run: cargo fuzz run ${{ matrix.target }} corpus/${{ matrix.target }} -- -max_total_time=1200 -rss_limit_mb=2048 -timeout=10
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts

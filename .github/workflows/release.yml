@@ -1,0 +1,138 @@
+name: Release
+
+# Push a tag like v0.1.0. The workflow builds every artifact, signs the
+# checksum list with Sigstore (keyless, as this workflow), attaches GitHub
+# build-provenance attestations, and creates a *draft* release to review
+# before publishing.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cli:
+    name: CLI (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked -p weightgate-cli --target ${{ matrix.target }}
+      - name: package
+        run: |
+          name="weightgate-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/weightgate" LICENSE README.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/*.tar.gz
+
+  c-library:
+    name: C library (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p weightgate-ffi --lib --target ${{ matrix.target }}
+      - name: package
+        run: |
+          name="weightgate-ffi-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir -p "dist/$name/include" "dist/$name/lib"
+          cp crates/weightgate-ffi/include/weightgate.h "dist/$name/include/"
+          cp target/${{ matrix.target }}/release/libweightgate_ffi.{a,so} "dist/$name/lib/"
+          cp LICENSE "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c-${{ matrix.target }}
+          path: dist/*.tar.gz
+
+  apple:
+    name: XCFramework (iOS, iOS simulator, macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
+      - run: tools/build-xcframework.sh
+      - name: zip and record the SwiftPM checksum
+        run: |
+          mkdir dist
+          (cd bindings/swift && zip -qry "../../dist/WeightgateFFI-${GITHUB_REF_NAME}.xcframework.zip" WeightgateFFI.xcframework)
+          swift package compute-checksum "dist/WeightgateFFI-${GITHUB_REF_NAME}.xcframework.zip" > dist/WeightgateFFI.xcframework.zip.swiftpm-checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple
+          path: dist/*
+
+  android:
+    name: Android AAR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: tools/build-android.sh target/android-jni
+      - run: mkdir dist && tools/package-android-aar.sh target/android-jni "dist/weightgate-${GITHUB_REF_NAME}.aar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.aar
+
+  publish:
+    name: sign, attest and draft the release
+    needs: [cli, c-library, apple, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create the draft release
+      id-token: write      # Sigstore keyless signing and attestations
+      attestations: write  # GitHub build provenance
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: checksums
+        working-directory: dist
+        run: sha256sum -- * > checksums.txt && cat checksums.txt
+      - uses: sigstore/cosign-installer@v3
+      - name: sign the checksums with Sigstore (keyless, this workflow's identity)
+        working-directory: dist
+        run: cosign sign-blob --yes --bundle checksums.txt.sigstore.json checksums.txt
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+      - name: draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --draft --title "weightgate $GITHUB_REF_NAME" --generate-notes

@@ -47,6 +47,10 @@ mod receipt;
 mod time;
 mod walk;
 
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing;
+
 pub use error::{Error, Mismatch, Result};
 pub use gate::{FileReport, Gate, Report, SignerInfo, SignerKind};
 pub use keys::TrustedKey;

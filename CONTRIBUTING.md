@@ -13,6 +13,20 @@ cargo build --release -p weightgate-cli
 .venv/bin/python tools/differential.py --iterations 2000 --seed 7
 ```
 
+Keyless changes should pass the Sigstore conformance cases:
+
+```sh
+git clone https://github.com/sigstore/sigstore-conformance /tmp/conformance
+WEIGHTGATE_SIGSTORE_CONFORMANCE=/tmp/conformance/test/assets/bundle-verify \
+  cargo test -p weightgate --lib conformance -- --nocapture
+```
+
+Parser changes should survive a fuzz run (`cargo install cargo-fuzz`; on stable add `--sanitizer none`):
+
+```sh
+fuzz/seed.sh && cd fuzz && cargo fuzz run manifest corpus/manifest -- -max_total_time=120
+```
+
 Before sending a pull request:
 
 ```sh

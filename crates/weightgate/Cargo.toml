@@ -35,3 +35,5 @@ tempfile = "3"
 default = ["keyless"]
 # Sigstore keyless signatures (Fulcio + Rekor), via sigstore-verify.
 keyless = ["dep:sigstore-verify", "dep:regex"]
+# Entry points for the fuzz targets in fuzz/. Not a public API.
+fuzzing = []

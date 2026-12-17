@@ -13,8 +13,9 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/classes" "$work/aar/jni"
-javac --release 8 -Xlint:all,-options -Werror -d "$work/classes" \
-  $(find "$root/bindings/java/src/main/java" -name '*.java')
+sources=()
+while IFS= read -r -d '' f; do sources+=("$f"); done < <(find "$root/bindings/java/src/main/java" -name '*.java' -print0)
+javac --release 8 -Xlint:all,-options -Werror -d "$work/classes" "${sources[@]}"
 (cd "$work/classes" && jar cf "$work/aar/classes.jar" .)
 cp "$root/bindings/java/android/AndroidManifest.xml" "$work/aar/"
 cp "$root/bindings/java/android/proguard.txt" "$work/aar/"
