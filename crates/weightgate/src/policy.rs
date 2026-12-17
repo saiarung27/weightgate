@@ -42,6 +42,66 @@ pub struct Policy {
     /// Refuse folders with more entries than this.
     #[serde(default = "default_max_files")]
     pub max_files: usize,
+    /// Extra paths (relative to the model folder) to leave out, on top of
+    /// the signer's own `ignore_paths`, like the reference CLI's
+    /// `--ignore-paths`. Ignored files are never opened or reported.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignore_paths: Vec<String>,
+    /// Sigstore keyless signers to accept (requires the `keyless` feature).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sigstore: Option<SigstorePolicy>,
+}
+
+/// Keyless (Sigstore) trust settings.
+///
+/// ```json
+/// "sigstore": {
+///   "trusted_root": "production",
+///   "identities": [{
+///     "id": "release-ci",
+///     "issuer": "https://token.actions.githubusercontent.com",
+///     "identity_regex": "https://github\\.com/acme/models/\\.github/workflows/release\\.yml@refs/tags/v.*"
+///   }]
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SigstorePolicy {
+    /// `"production"` (the Sigstore public-good root shipped with this
+    /// build), `"staging"`, or a full `trusted_root.json` object. Sigstore
+    /// rotates keys over time: ship an up-to-date root with your app.
+    pub trusted_root: TrustedRootSpec,
+    /// Signers to accept. At least one.
+    pub identities: Vec<IdentitySpec>,
+}
+
+/// Where the Sigstore trusted root comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TrustedRootSpec {
+    /// `"production"` or `"staging"`.
+    Named(String),
+    /// A `trusted_root.json` document.
+    Inline(serde_json::Value),
+}
+
+/// One trusted keyless signer: an OIDC issuer plus the certificate identity
+/// (an email, or a CI workflow URI), given exactly or as a regex.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentitySpec {
+    /// Your name for this signer; reported in results and receipts.
+    pub id: String,
+    /// OIDC issuer, compared exactly, e.g.
+    /// `https://token.actions.githubusercontent.com`.
+    pub issuer: String,
+    /// Exact certificate identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    /// Regular expression the whole identity must match (it is anchored for
+    /// you). Escape dots: an unescaped `.` matches any character.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_regex: Option<String>,
 }
 
 fn default_max_files() -> usize {
@@ -66,6 +126,8 @@ impl Default for Policy {
             license: LicensePolicy::default(),
             allow_unsigned_files: false,
             max_files: DEFAULT_MAX_FILES,
+            ignore_paths: Vec::new(),
+            sigstore: None,
         }
     }
 }
@@ -83,6 +145,10 @@ impl Policy {
         if self.max_files == 0 {
             return Err(Error::InvalidPolicy("max_files must be positive".into()));
         }
+        for p in &self.ignore_paths {
+            crate::paths::parse_ignore(p)
+                .map_err(|_| Error::InvalidPolicy(format!("ignore path {p:?} is not a plain relative path")))?;
+        }
         self.license.validate()
     }
 }
@@ -90,7 +156,7 @@ impl Policy {
 /// SHA-256 over the effective policy: the license rules, flags and the
 /// fingerprints of every trusted key, in a fixed order. Independent of PEM
 /// formatting and of the order keys were listed in.
-pub(crate) fn effective_digest(policy: &Policy, keys: &[TrustedKey]) -> String {
+pub(crate) fn effective_digest(policy: &Policy, keys: &[TrustedKey], sigstore_root_sha256: Option<&str>) -> String {
     #[derive(Serialize)]
     struct Effective<'a> {
         version: u32,
@@ -98,7 +164,17 @@ pub(crate) fn effective_digest(policy: &Policy, keys: &[TrustedKey]) -> String {
         license: &'a LicensePolicy,
         allow_unsigned_files: bool,
         max_files: usize,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        ignore_paths: Vec<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sigstore_trusted_root_sha256: Option<&'a str>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        sigstore_identities: Vec<&'a IdentitySpec>,
     }
+    let mut ids: Vec<&IdentitySpec> = policy.sigstore.iter().flat_map(|s| &s.identities).collect();
+    ids.sort_by(|a, b| {
+        (&a.id, &a.issuer, &a.identity, &a.identity_regex).cmp(&(&b.id, &b.issuer, &b.identity, &b.identity_regex))
+    });
     let mut fps: Vec<String> = keys.iter().map(TrustedKey::spki_sha256_hex).collect();
     fps.sort();
     fps.dedup();
@@ -108,6 +184,14 @@ pub(crate) fn effective_digest(policy: &Policy, keys: &[TrustedKey]) -> String {
         license: &policy.license,
         allow_unsigned_files: policy.allow_unsigned_files,
         max_files: policy.max_files,
+        ignore_paths: {
+            let mut v: Vec<&str> = policy.ignore_paths.iter().map(String::as_str).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        },
+        sigstore_trusted_root_sha256: sigstore_root_sha256,
+        sigstore_identities: ids,
     };
     // Serializing a struct of strings, bools and integers cannot fail.
     let bytes = serde_json::to_vec(&eff).unwrap_or_default();

@@ -66,3 +66,22 @@ fn receipt_round_trip() {
     let (code, _, _) = wg(&["receipt", "verify", s(&receipt), "-k", s(&fx("keys/p256.pub.pem"))]);
     assert_eq!(code, 1);
 }
+
+#[test]
+fn keyless_verify_from_flags() {
+    let dir = fx("oms-upstream/v1.1.0-sigstore");
+    let sig = dir.join("model.sig");
+    let base = ["verify", s(&dir), "-s", s(&sig), "--allow-missing-license"];
+    let (code, out, err) =
+        wg(&[&base[..], &["--identity", "stefanb@us.ibm.com", "--issuer", "https://sigstore.verify.ibm.com/oauth2"]]
+            .concat());
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("Sigstore: stefanb@us.ibm.com via https://sigstore.verify.ibm.com/oauth2"), "{out}");
+    assert!(out.contains("signed    2025-"), "{out}");
+    let (code, out, _) =
+        wg(&[&base[..], &["--identity", "mallory@us.ibm.com", "--issuer", "https://sigstore.verify.ibm.com/oauth2"]]
+            .concat());
+    assert_eq!(code, 1, "{out}");
+    let (code, _, err) = wg(&[&base[..], &["--issuer", "https://sigstore.verify.ibm.com/oauth2"]].concat());
+    assert_eq!(code, 2, "{err}");
+}

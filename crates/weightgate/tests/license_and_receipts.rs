@@ -88,7 +88,7 @@ fn receipts_for_loads_and_refusals_verify() {
     assert_eq!(v.subject_sha256, report.root_digest);
     let model = v.predicate.model.unwrap();
     assert_eq!(model.file_count, 5);
-    assert_eq!(model.signer_key_id, "p256");
+    assert_eq!(model.signer_id, "p256");
     assert_eq!(v.predicate.policy_sha256, g.policy_sha256());
     assert_eq!(v.predicate.context, ctx);
     assert!(v.predicate.checked_at.ends_with('Z'));

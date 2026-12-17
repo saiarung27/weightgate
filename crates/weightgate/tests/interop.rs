@@ -39,7 +39,7 @@ fn accepts_every_reference_signature() {
         let report = g.check(fx(&c.model), fx(&c.signature)).unwrap_or_else(|e| panic!("{}: {e}", c.signature));
         let claimed = payload_of(&read_bundle(&c.signature));
         assert_eq!(report.root_digest, claimed["subject"][0]["digest"]["sha256"].as_str().unwrap(), "{}", c.signature);
-        assert_eq!(report.signer.key_id, key_name(&c));
+        assert_eq!(report.signer.id, key_name(&c));
         // Shard signatures cannot be verified by the reference 1.1.1 itself
         // (it writes shard_size as 300.0 and crashes reading it back);
         // weightgate checks the reference signer's digests directly.
@@ -83,7 +83,7 @@ fn refuses_untrusted_key_even_without_hint() {
 #[test]
 fn several_trusted_keys_pick_the_right_one() {
     let r = gate(&["other-p256", "p384", "p256"]).check(fx("models/dir-model"), fx("sigs/dir-model.p256.sig")).unwrap();
-    assert_eq!(r.signer.key_id, "p256");
+    assert_eq!(r.signer.id, "p256");
 }
 
 /// Dir-model signatures that differ in hashing/serialization.
@@ -326,8 +326,9 @@ fn bundle_tampering_is_refused() {
     let e = with_bundle(|b| b["dsseEnvelope"]["signatures"] = serde_json::json!([]));
     assert!(matches!(e, Error::Unsupported(_)), "{e}");
 
+    // A key bundle that also claims a certificate is ambiguous: refused.
     let e = with_bundle(|b| b["verificationMaterial"]["certificate"] = serde_json::json!({"rawBytes": "AAAA"}));
-    assert!(matches!(e, Error::Unsupported(_)), "{e}");
+    assert!(matches!(e, Error::MalformedSignature(_)), "{e}");
 
     let e = with_bundle(|b| b["verificationMaterial"]["tlogEntries"] = serde_json::json!([{}]));
     assert!(matches!(e, Error::Unsupported(_)), "{e}");
@@ -388,4 +389,14 @@ fn high_s_and_low_s_signatures_both_verify() {
         let p = write_json(td.path(), "v.sig", &b2);
         gate(&["p256"]).check(fx("models/dir-model"), &p).unwrap();
     }
+}
+
+/// Built without the keyless feature, a keyless signature is refused as
+/// unsupported rather than skipped.
+#[cfg(not(feature = "keyless"))]
+#[test]
+fn keyless_bundles_are_unsupported_without_the_feature() {
+    let dir = fx("oms-upstream/v1.1.0-sigstore");
+    let err = gate(&["p256"]).check(&dir, dir.join("model.sig")).unwrap_err();
+    assert!(matches!(err, Error::Unsupported(_)), "{err}");
 }

@@ -5,6 +5,7 @@ use base64::Engine as _;
 use serde::Deserialize;
 
 use crate::error::{Error, Result};
+use crate::gate::SignerInfo;
 use crate::keys::TrustedKey;
 
 pub(crate) const BUNDLE_MEDIA_TYPE: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
@@ -54,11 +55,16 @@ pub(crate) struct EnvelopeSigJson {
     pub(crate) keyid: Option<String>,
 }
 
-/// The authenticated payload and the key that signed it.
-pub(crate) struct Authenticated<'k> {
+/// The authenticated payload and who signed it.
+pub(crate) struct Authenticated {
     pub(crate) payload: Vec<u8>,
-    pub(crate) key: &'k TrustedKey,
+    pub(crate) signer: SignerInfo,
 }
+
+#[cfg(feature = "keyless")]
+pub(crate) type KeylessRef<'a> = Option<&'a crate::keyless::Keyless>;
+#[cfg(not(feature = "keyless"))]
+pub(crate) type KeylessRef<'a> = Option<&'a std::convert::Infallible>;
 
 /// DSSE pre-authentication encoding (DSSE v1.0.0 protocol).
 pub(crate) fn pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
@@ -78,14 +84,22 @@ pub(crate) fn decode_b64(field: &str, s: &str) -> Result<Vec<u8>> {
     Err(Error::MalformedSignature(format!("{field} is not valid base64")))
 }
 
-/// Parses a bundle and checks its DSSE signature against the trusted keys.
+/// Parses a bundle and authenticates it: key-based bundles against the
+/// trusted keys, certificate (keyless) bundles through Sigstore.
 ///
-/// Fails closed on anything that is not a key-based OMS bundle: certificate
-/// chains, Sigstore keyless material, transparency-log entries or message
-/// signatures are refused, not ignored.
-pub(crate) fn authenticate<'k>(bytes: &[u8], keys: &'k [TrustedKey]) -> Result<Authenticated<'k>> {
+/// Fails closed: a key-based bundle carrying transparency-log entries or
+/// timestamps is refused rather than half-checked, and a certificate bundle
+/// is refused unless the policy trusts Sigstore identities.
+pub(crate) fn authenticate(bytes: &[u8], keys: &[TrustedKey], keyless: KeylessRef<'_>) -> Result<Authenticated> {
     let bundle: BundleJson =
         serde_json::from_slice(bytes).map_err(|e| Error::MalformedSignature(format!("not a Sigstore bundle: {e}")))?;
+    let vm = &bundle.verification_material;
+    if vm.certificate.is_some() || vm.x509_certificate_chain.is_some() {
+        if vm.public_key.is_some() {
+            return Err(Error::MalformedSignature("bundle carries both a key hint and a certificate".into()));
+        }
+        return authenticate_keyless(bytes, keyless);
+    }
 
     if bundle.media_type != BUNDLE_MEDIA_TYPE {
         return Err(Error::Unsupported(format!(
@@ -93,11 +107,8 @@ pub(crate) fn authenticate<'k>(bytes: &[u8], keys: &'k [TrustedKey]) -> Result<A
             bundle.media_type
         )));
     }
-    let vm = &bundle.verification_material;
-    if vm.certificate.is_some() || vm.x509_certificate_chain.is_some() {
-        return Err(Error::Unsupported(
-            "certificate and Sigstore keyless signatures are not verified by weightgate yet; sign with a key (model_signing sign key)".into(),
-        ));
+    if keys.is_empty() {
+        return Err(Error::UntrustedSignature("this is a key-based signature and the policy trusts no keys".into()));
     }
     if !vm.tlog_entries.is_empty() || vm.timestamp_verification_data.is_some() {
         return Err(Error::Unsupported(
@@ -145,10 +156,26 @@ pub(crate) fn authenticate<'k>(bytes: &[u8], keys: &'k [TrustedKey]) -> Result<A
 
     for key in candidates {
         if key.verify_der(&message, &sig) {
-            return Ok(Authenticated { payload, key });
+            return Ok(Authenticated { payload, signer: SignerInfo::from_key(key) });
         }
     }
     Err(Error::UntrustedSignature("the DSSE signature does not verify under any trusted key".into()))
+}
+
+#[cfg(feature = "keyless")]
+fn authenticate_keyless(bytes: &[u8], keyless: KeylessRef<'_>) -> Result<Authenticated> {
+    let k = keyless.ok_or_else(|| {
+        Error::UntrustedSignature(
+            "this is a Sigstore keyless signature and the policy trusts no Sigstore identities".into(),
+        )
+    })?;
+    let (payload, signer) = k.authenticate(bytes)?;
+    Ok(Authenticated { payload, signer })
+}
+
+#[cfg(not(feature = "keyless"))]
+fn authenticate_keyless(_bytes: &[u8], _keyless: KeylessRef<'_>) -> Result<Authenticated> {
+    Err(Error::Unsupported("Sigstore keyless signature, but weightgate was built without the keyless feature".into()))
 }
 
 #[cfg(test)]
@@ -178,7 +205,7 @@ mod tests {
             br#"{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}"#,
             br#"{"mediaType":"x","verificationMaterial":{}}"#,
         ] {
-            assert!(authenticate(bad, &keys).is_err());
+            assert!(authenticate(bad, &keys, None).is_err());
         }
     }
 }

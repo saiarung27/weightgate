@@ -79,10 +79,22 @@ pub struct ReceiptModel {
     pub name: String,
     /// OMS root digest.
     pub root_digest: String,
-    /// Id of the trusted key that signed the model.
-    pub signer_key_id: String,
-    /// Fingerprint of that key.
-    pub signer_spki_sha256: String,
+    /// Policy id of the key or Sigstore identity that signed the model.
+    pub signer_id: String,
+    /// `key` or `sigstore`.
+    pub signer_kind: String,
+    /// Key signatures: fingerprint of the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_spki_sha256: Option<String>,
+    /// Keyless: verified certificate identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_identity: Option<String>,
+    /// Keyless: verified OIDC issuer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_issuer: Option<String>,
+    /// Keyless: authenticated signing time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<String>,
     /// `files` or `shards`.
     pub method: String,
     /// Digest algorithm.
@@ -249,8 +261,15 @@ pub fn issue(
                 Some(ReceiptModel {
                     name: r.model_name.clone(),
                     root_digest: r.root_digest.clone(),
-                    signer_key_id: r.signer.key_id.clone(),
+                    signer_id: r.signer.id.clone(),
+                    signer_kind: match r.signer.kind {
+                        crate::gate::SignerKind::Key => "key".to_owned(),
+                        crate::gate::SignerKind::Sigstore => "sigstore".to_owned(),
+                    },
                     signer_spki_sha256: r.signer.spki_sha256.clone(),
+                    signer_identity: r.signer.identity.clone(),
+                    signer_issuer: r.signer.issuer.clone(),
+                    signed_at: r.signer.signed_at.clone(),
                     method: method_name(r.method).to_owned(),
                     hash: hash_name(r.hash).to_owned(),
                     file_count: r.files.len(),

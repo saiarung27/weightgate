@@ -18,9 +18,11 @@ hex = "0.4.3"
 p256 = { version = "0.14.0", features = ["ecdsa", "pkcs8", "pem"] }
 p384 = { version = "0.14.0", features = ["ecdsa", "pkcs8", "pem"] }
 p521 = { version = "0.14.1", features = ["ecdsa", "pkcs8", "pem"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"], optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
+sigstore-verify = { version = "0.18.0", default-features = false, features = ["aws-lc-rs"], optional = true }
 thiserror = "2.0.21"
 
 [target.'cfg(unix)'.dependencies]
@@ -28,3 +30,8 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+default = ["keyless"]
+# Sigstore keyless signatures (Fulcio + Rekor), via sigstore-verify.
+keyless = ["dep:sigstore-verify", "dep:regex"]

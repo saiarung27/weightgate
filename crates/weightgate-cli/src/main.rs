@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use weightgate::{verify_receipt, Gate, LicensePolicy, OnMissing, Policy, Report, SoftwareSigner, TrustedKey};
+use weightgate::{
+    verify_receipt, Gate, IdentitySpec, LicensePolicy, OnMissing, Policy, Report, SigstorePolicy, SoftwareSigner,
+    TrustedKey, TrustedRootSpec,
+};
 
 #[derive(Parser)]
 #[command(name = "weightgate", version, about = "Verify OpenSSF-signed AI models before they load")]
@@ -16,6 +19,8 @@ struct Cli {
     cmd: Cmd,
 }
 
+// Parsed once per run; boxing the large variant would buy nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Cmd {
     /// Verify a model file or folder against its OMS signature.
@@ -53,6 +58,23 @@ struct VerifyArgs {
     /// Leave unsigned extra files alone instead of refusing the model.
     #[arg(long, conflicts_with = "policy")]
     allow_unsigned_files: bool,
+    /// Extra path to leave out, relative to the model folder (repeatable).
+    #[arg(long = "ignore-path", conflicts_with = "policy")]
+    ignore_path: Vec<String>,
+    /// Accept a Sigstore keyless signature from this exact certificate
+    /// identity (email or workflow URI). Needs --issuer.
+    #[arg(long, requires = "issuer", conflicts_with_all = ["policy", "identity_regex"])]
+    identity: Option<String>,
+    /// Like --identity, but a regular expression the whole identity must match.
+    #[arg(long, requires = "issuer", conflicts_with = "policy")]
+    identity_regex: Option<String>,
+    /// OIDC issuer of the keyless signer, e.g. https://token.actions.githubusercontent.com
+    #[arg(long, conflicts_with = "policy")]
+    issuer: Option<String>,
+    /// Sigstore trusted root: "production" (default), "staging", or a
+    /// trusted_root.json file.
+    #[arg(long, conflicts_with = "policy")]
+    trusted_root: Option<String>,
     /// Print the result as JSON.
     #[arg(long)]
     json: bool,
@@ -130,6 +152,8 @@ fn build_gate(a: &VerifyArgs) -> Result<Gate, Fail> {
                 on_missing: if a.allow_missing_license { OnMissing::Allow } else { OnMissing::Deny },
             },
             allow_unsigned_files: a.allow_unsigned_files,
+            ignore_paths: a.ignore_path.clone(),
+            sigstore: sigstore_from_flags(a)?,
             ..Policy::default()
         },
     };
@@ -140,9 +164,56 @@ fn build_gate(a: &VerifyArgs) -> Result<Gate, Fail> {
     Ok(gate)
 }
 
+fn sigstore_from_flags(a: &VerifyArgs) -> Result<Option<SigstorePolicy>, Fail> {
+    let Some(issuer) = &a.issuer else {
+        return Ok(None);
+    };
+    if a.identity.is_none() && a.identity_regex.is_none() {
+        return Err(Fail(2, "--issuer needs --identity or --identity-regex".into()));
+    }
+    let trusted_root = match a.trusted_root.as_deref() {
+        None | Some("production") => TrustedRootSpec::Named("production".into()),
+        Some("staging") => TrustedRootSpec::Named("staging".into()),
+        Some(path) => {
+            let text = read(Path::new(path))?;
+            TrustedRootSpec::Inline(
+                serde_json::from_str(&text).map_err(|e| Fail(2, format!("{path} is not JSON: {e}")))?,
+            )
+        }
+    };
+    Ok(Some(SigstorePolicy {
+        trusted_root,
+        identities: vec![IdentitySpec {
+            id: "cli".into(),
+            issuer: issuer.clone(),
+            identity: a.identity.clone(),
+            identity_regex: a.identity_regex.clone(),
+        }],
+    }))
+}
+
 fn print_report(r: &Report) {
     println!("✔ verified {}", r.model_name);
-    println!("  signer    {} ({}, spki sha256 {})", r.signer.key_id, r.signer.curve, &r.signer.spki_sha256[..16]);
+    let sg = &r.signer;
+    match sg.kind {
+        weightgate::SignerKind::Key => println!(
+            "  signer    {} ({}, spki sha256 {})",
+            sg.id,
+            sg.curve.as_deref().unwrap_or("?"),
+            sg.spki_sha256.as_deref().map(|s| &s[..16.min(s.len())]).unwrap_or("?")
+        ),
+        weightgate::SignerKind::Sigstore => {
+            println!(
+                "  signer    {} (Sigstore: {} via {})",
+                sg.id,
+                sg.identity.as_deref().unwrap_or("?"),
+                sg.issuer.as_deref().unwrap_or("?")
+            );
+            if let Some(t) = &sg.signed_at {
+                println!("  signed    {t} (verified timestamp)");
+            }
+        }
+    }
     println!("  digest    {}", r.root_digest);
     let method = match r.method {
         weightgate::Method::Files => "files".to_owned(),

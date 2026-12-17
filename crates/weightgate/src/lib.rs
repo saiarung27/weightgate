@@ -21,9 +21,13 @@
 //! # Ok::<(), weightgate::Error>(())
 //! ```
 //!
-//! weightgate is fail-closed: anything it does not fully verify (Sigstore
-//! keyless signatures, certificate chains, unknown hash types, pre-1.0
-//! signatures, symlinks) is refused, never skipped.
+//! Models can be signed with a key pinned in your policy, or keyless with
+//! Sigstore (a GitHub Actions workflow or an email identity), the OpenSSF
+//! default. Keyless verification is offline against a trusted root you ship.
+//!
+//! weightgate is fail-closed: anything it does not fully verify (private-CA
+//! certificate signatures, unknown hash types, pre-1.0 signatures, symlinks)
+//! is refused, never skipped.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -32,6 +36,8 @@ mod bundle;
 mod error;
 mod filehash;
 mod gate;
+#[cfg(feature = "keyless")]
+mod keyless;
 mod keys;
 mod license;
 mod manifest;
@@ -42,11 +48,11 @@ mod time;
 mod walk;
 
 pub use error::{Error, Mismatch, Result};
-pub use gate::{FileReport, Gate, Report, SignerInfo};
+pub use gate::{FileReport, Gate, Report, SignerInfo, SignerKind};
 pub use keys::TrustedKey;
 pub use license::{LicenseClaim, LicensePolicy, OnMissing};
 pub use manifest::{HashAlg, Method};
-pub use policy::{KeySpec, Policy, DEFAULT_MAX_FILES};
+pub use policy::{IdentitySpec, KeySpec, Policy, SigstorePolicy, TrustedRootSpec, DEFAULT_MAX_FILES};
 pub use receipt::{
     issue as issue_receipt, verify_receipt, Decision, ReceiptLicense, ReceiptModel, ReceiptPredicate, ReceiptSigner,
     Refusal, SoftwareSigner, VerifiedReceipt, VerifierInfo, RECEIPT_PREDICATE_TYPE,

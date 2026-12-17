@@ -28,19 +28,58 @@ const LIST_LIMIT: usize = 5;
 pub struct Gate {
     policy: Policy,
     keys: Vec<TrustedKey>,
+    #[cfg(feature = "keyless")]
+    keyless: Option<std::sync::Arc<crate::keyless::Keyless>>,
     policy_sha256: String,
     threads: usize,
 }
 
-/// The key that signed a verified model.
+/// How a model was signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignerKind {
+    /// A public key pinned in the policy.
+    Key,
+    /// A Sigstore keyless signature (Fulcio certificate, Rekor log).
+    Sigstore,
+}
+
+/// Who signed a verified model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SignerInfo {
-    /// The id the policy gave the key.
-    pub key_id: String,
-    /// `P-256`, `P-384` or `P-521`.
-    pub curve: String,
-    /// Hex SHA-256 of the key's DER SubjectPublicKeyInfo.
-    pub spki_sha256: String,
+    /// The id the policy gave this key or identity.
+    pub id: String,
+    /// Key or Sigstore keyless.
+    pub kind: SignerKind,
+    /// Key signatures: `P-256`, `P-384` or `P-521`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curve: Option<String>,
+    /// Key signatures: hex SHA-256 of the key's DER SubjectPublicKeyInfo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spki_sha256: Option<String>,
+    /// Keyless: the verified certificate identity (email or URI).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    /// Keyless: the verified OIDC issuer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    /// Keyless: the earliest authenticated signing time (RFC 3339 UTC).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<String>,
+}
+
+impl SignerInfo {
+    pub(crate) fn from_key(k: &TrustedKey) -> Self {
+        SignerInfo {
+            id: k.id().to_owned(),
+            kind: SignerKind::Key,
+            curve: Some(k.curve_name().to_owned()),
+            spki_sha256: Some(k.spki_sha256_hex()),
+            identity: None,
+            issuer: None,
+            signed_at: None,
+        }
+    }
 }
 
 /// One verified file.
@@ -102,12 +141,34 @@ impl Gate {
                 return Err(Error::InvalidPolicy(format!("duplicate key id {:?}", k.id())));
             }
         }
-        if keys.is_empty() {
-            return Err(Error::InvalidPolicy("no trusted keys: nothing could ever verify".into()));
+        #[cfg(feature = "keyless")]
+        let keyless = policy.sigstore.as_ref().map(crate::keyless::Keyless::new).transpose()?.map(std::sync::Arc::new);
+        #[cfg(feature = "keyless")]
+        let root_sha256 = keyless.as_ref().map(|k| k.root_sha256.clone());
+        #[cfg(not(feature = "keyless"))]
+        let root_sha256: Option<String> = match policy.sigstore {
+            Some(_) => {
+                return Err(Error::InvalidPolicy(
+                    "the policy trusts Sigstore identities but weightgate was built without the keyless feature".into(),
+                ))
+            }
+            None => None,
+        };
+        if keys.is_empty() && root_sha256.is_none() {
+            return Err(Error::InvalidPolicy(
+                "no trusted keys or Sigstore identities: nothing could ever verify".into(),
+            ));
         }
-        let policy_sha256 = policy::effective_digest(&policy, &keys);
+        let policy_sha256 = policy::effective_digest(&policy, &keys, root_sha256.as_deref());
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(4);
-        Ok(Gate { policy, keys, policy_sha256, threads })
+        Ok(Gate {
+            policy,
+            keys,
+            #[cfg(feature = "keyless")]
+            keyless,
+            policy_sha256,
+            threads,
+        })
     }
 
     /// Parses a JSON policy and builds a gate.
@@ -157,17 +218,26 @@ impl Gate {
         let sig_bytes = read_capped(signature, MAX_SIGNATURE_BYTES)?;
         facts.sha256 = Some(Sha256::digest(&sig_bytes).into());
 
-        let auth = bundle::authenticate(&sig_bytes, &self.keys)?;
+        #[cfg(feature = "keyless")]
+        let keyless = self.keyless.as_deref();
+        #[cfg(not(feature = "keyless"))]
+        let keyless = None;
+        let auth = bundle::authenticate(&sig_bytes, &self.keys, keyless)?;
         let m = manifest::parse(&auth.payload)?;
 
         let skip_rel = signature_inside(model, signature);
+        // Signed ignore paths plus the policy's own; a single-file model has
+        // nothing to ignore.
+        let mut ignore = Vec::new();
+        if !m.single_file {
+            ignore.extend(m.ignore.iter().cloned());
+            for p in &self.policy.ignore_paths {
+                ignore.push(crate::paths::parse_ignore(p)?);
+            }
+        }
         let found = walk::walk(
             model,
-            &WalkOptions {
-                ignore: if m.single_file { &[] } else { &m.ignore },
-                skip_rel: skip_rel.as_deref(),
-                max_files: self.policy.max_files,
-            },
+            &WalkOptions { ignore: &ignore, skip_rel: skip_rel.as_deref(), max_files: self.policy.max_files },
         )?;
 
         let is_single = found.len() == 1 && found[0].rel == crate::paths::SINGLE_FILE;
@@ -194,11 +264,7 @@ impl Gate {
         Ok(Report {
             model_name: m.model_name.clone(),
             root_digest: hex::encode(m.root_digest),
-            signer: SignerInfo {
-                key_id: auth.key.id().to_owned(),
-                curve: auth.key.curve_name().to_owned(),
-                spki_sha256: auth.key.spki_sha256_hex(),
-            },
+            signer: auth.signer,
             method: m.method,
             hash: m.hash,
             files,
