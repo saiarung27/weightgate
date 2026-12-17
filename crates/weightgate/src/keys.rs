@@ -49,9 +49,7 @@ impl TrustedKey {
         if let Ok(k) = p521::ecdsa::VerifyingKey::from_public_key_pem(pem) {
             return Self::build(id, Curve::P521(k));
         }
-        Err(Error::InvalidKey(format!(
-            "key {id:?} is not a PEM SubjectPublicKeyInfo for ECDSA P-256, P-384 or P-521"
-        )))
+        Err(Error::InvalidKey(format!("key {id:?} is not a PEM SubjectPublicKeyInfo for ECDSA P-256, P-384 or P-521")))
     }
 
     /// Parses a DER SubjectPublicKeyInfo.
@@ -66,9 +64,7 @@ impl TrustedKey {
         if let Ok(k) = p521::ecdsa::VerifyingKey::from_public_key_der(der) {
             return Self::build(id, Curve::P521(k));
         }
-        Err(Error::InvalidKey(format!(
-            "key {id:?} is not a DER SubjectPublicKeyInfo for ECDSA P-256, P-384 or P-521"
-        )))
+        Err(Error::InvalidKey(format!("key {id:?} is not a DER SubjectPublicKeyInfo for ECDSA P-256, P-384 or P-521")))
     }
 
     fn build(id: String, curve: Curve) -> Result<Self> {
@@ -84,11 +80,7 @@ impl TrustedKey {
             Curve::P521(k) => k.to_public_key_der(),
         }
         .map_err(|e| Error::InvalidKey(format!("cannot encode key {id:?}: {e}")))?;
-        Ok(Self {
-            id,
-            curve,
-            spki_der: doc.as_bytes().to_vec(),
-        })
+        Ok(Self { id, curve, spki_der: doc.as_bytes().to_vec() })
     }
 
     /// The name given to this key.
@@ -128,15 +120,15 @@ impl TrustedKey {
     /// reference verifier) accepts them.
     pub(crate) fn verify_der(&self, message: &[u8], der_sig: &[u8]) -> bool {
         match &self.curve {
-            Curve::P256(k) => p256::ecdsa::DerSignature::from_bytes(der_sig)
-                .map(|s| k.verify(message, &s).is_ok())
-                .unwrap_or(false),
-            Curve::P384(k) => p384::ecdsa::DerSignature::from_bytes(der_sig)
-                .map(|s| k.verify(message, &s).is_ok())
-                .unwrap_or(false),
-            Curve::P521(k) => p521::ecdsa::DerSignature::from_bytes(der_sig)
-                .map(|s| k.verify(message, &s).is_ok())
-                .unwrap_or(false),
+            Curve::P256(k) => {
+                p256::ecdsa::DerSignature::from_bytes(der_sig).map(|s| k.verify(message, &s).is_ok()).unwrap_or(false)
+            }
+            Curve::P384(k) => {
+                p384::ecdsa::DerSignature::from_bytes(der_sig).map(|s| k.verify(message, &s).is_ok()).unwrap_or(false)
+            }
+            Curve::P521(k) => {
+                p521::ecdsa::DerSignature::from_bytes(der_sig).map(|s| k.verify(message, &s).is_ok()).unwrap_or(false)
+            }
         }
     }
 

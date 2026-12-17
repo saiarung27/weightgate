@@ -163,7 +163,11 @@ impl Gate {
         let skip_rel = signature_inside(model, signature);
         let found = walk::walk(
             model,
-            &WalkOptions { ignore: if m.single_file { &[] } else { &m.ignore }, skip_rel: skip_rel.as_deref(), max_files: self.policy.max_files },
+            &WalkOptions {
+                ignore: if m.single_file { &[] } else { &m.ignore },
+                skip_rel: skip_rel.as_deref(),
+                max_files: self.policy.max_files,
+            },
         )?;
 
         let is_single = found.len() == 1 && found[0].rel == crate::paths::SINGLE_FILE;
@@ -259,31 +263,19 @@ impl Gate {
 /// Pairs files on disk with signed entries. Never opens anything.
 fn match_files(m: &SignedManifest, found: Vec<Found>, allow_unsigned: bool) -> Result<Vec<(Found, Expected)>> {
     let on_disk: BTreeSet<&str> = found.iter().map(|f| f.rel.as_str()).collect();
-    let missing: Vec<String> = m
-        .files
-        .keys()
-        .filter(|k| !on_disk.contains(k.as_str()))
-        .take(LIST_LIMIT)
-        .cloned()
-        .collect();
+    let missing: Vec<String> =
+        m.files.keys().filter(|k| !on_disk.contains(k.as_str())).take(LIST_LIMIT).cloned().collect();
     if !missing.is_empty() {
         return Err(Error::IntegrityMismatch(Mismatch::Missing(missing)));
     }
     if !allow_unsigned {
-        let extra: Vec<String> = found
-            .iter()
-            .filter(|f| !m.files.contains_key(&f.rel))
-            .take(LIST_LIMIT)
-            .map(|f| f.rel.clone())
-            .collect();
+        let extra: Vec<String> =
+            found.iter().filter(|f| !m.files.contains_key(&f.rel)).take(LIST_LIMIT).map(|f| f.rel.clone()).collect();
         if !extra.is_empty() {
             return Err(Error::IntegrityMismatch(Mismatch::Unexpected(extra)));
         }
     }
-    Ok(found
-        .into_iter()
-        .filter_map(|f| m.files.get(&f.rel).cloned().map(|e| (f, e)))
-        .collect())
+    Ok(found.into_iter().filter_map(|f| m.files.get(&f.rel).cloned().map(|e| (f, e))).collect())
 }
 
 /// If the signature file sits inside the model folder, its relative name,

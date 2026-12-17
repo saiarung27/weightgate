@@ -48,9 +48,7 @@ pub(crate) fn parse_ignore(entry: &str) -> Result<Vec<String>> {
 /// `.git` ignores `.git/config` but not `.github`.
 pub(crate) fn is_ignored(rel: &str, ignore: &[Vec<String>]) -> bool {
     let comps: Vec<&str> = rel.split('/').collect();
-    ignore.iter().any(|ig| {
-        ig.len() <= comps.len() && ig.iter().zip(&comps).all(|(a, b)| a == b)
-    })
+    ignore.iter().any(|ig| ig.len() <= comps.len() && ig.iter().zip(&comps).all(|(a, b)| a == b))
 }
 
 #[cfg(test)]

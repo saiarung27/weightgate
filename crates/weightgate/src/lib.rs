@@ -48,6 +48,6 @@ pub use license::{LicenseClaim, LicensePolicy, OnMissing};
 pub use manifest::{HashAlg, Method};
 pub use policy::{KeySpec, Policy, DEFAULT_MAX_FILES};
 pub use receipt::{
-    issue as issue_receipt, verify_receipt, Decision, ReceiptLicense, ReceiptModel, ReceiptPredicate,
-    ReceiptSigner, Refusal, SoftwareSigner, VerifiedReceipt, VerifierInfo, RECEIPT_PREDICATE_TYPE,
+    issue as issue_receipt, verify_receipt, Decision, ReceiptLicense, ReceiptModel, ReceiptPredicate, ReceiptSigner,
+    Refusal, SoftwareSigner, VerifiedReceipt, VerifierInfo, RECEIPT_PREDICATE_TYPE,
 };

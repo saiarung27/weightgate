@@ -4,9 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use common::*;
-use weightgate::{
-    verify_receipt, Error, Gate, LicensePolicy, OnMissing, ReceiptSigner, SoftwareSigner, TrustedKey,
-};
+use weightgate::{verify_receipt, Error, Gate, LicensePolicy, OnMissing, ReceiptSigner, SoftwareSigner, TrustedKey};
 
 fn license_gate(allow: Option<&[&str]>, deny: &[&str], on_missing: OnMissing) -> Gate {
     let mut p = open_policy(&["p256"]);
@@ -111,9 +109,8 @@ fn receipts_for_loads_and_refusals_verify() {
 #[test]
 fn tampered_or_misattributed_receipts_fail() {
     let g = gate(&["p256"]);
-    let d = g
-        .check_and_sign(fx("models/dir-model"), fx("sigs/dir-model.p256.sig"), &BTreeMap::new(), &signer())
-        .unwrap();
+    let d =
+        g.check_and_sign(fx("models/dir-model"), fx("sigs/dir-model.p256.sig"), &BTreeMap::new(), &signer()).unwrap();
     // Wrong key.
     let wrong = TrustedKey::from_pem("x", &pem("p256")).unwrap();
     assert!(verify_receipt(d.receipt_json.as_bytes(), &wrong).is_err());

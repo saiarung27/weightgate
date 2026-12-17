@@ -73,7 +73,9 @@ struct StatementJson {
     type_: String,
     subject: Vec<SubjectJson>,
     predicate_type: String,
-    predicate: serde_json::Value,
+    // Kept raw so the predicate type is checked first, then parsed into
+    // structs that reject duplicate keys.
+    predicate: Box<serde_json::value::RawValue>,
 }
 
 #[derive(Deserialize)]
@@ -163,8 +165,8 @@ pub(crate) fn shard_ranges(size: u64, shard_size: u64) -> Vec<(u64, u64)> {
 }
 
 pub(crate) fn parse(payload: &[u8]) -> Result<SignedManifest> {
-    let st: StatementJson = serde_json::from_slice(payload)
-        .map_err(|e| malformed(format!("payload is not an in-toto statement: {e}")))?;
+    let st: StatementJson =
+        serde_json::from_slice(payload).map_err(|e| malformed(format!("payload is not an in-toto statement: {e}")))?;
     if st.type_ != STATEMENT_TYPE {
         return Err(malformed(format!("statement type {:?}, expected {STATEMENT_TYPE:?}", st.type_)));
     }
@@ -174,21 +176,15 @@ pub(crate) fn parse(payload: &[u8]) -> Result<SignedManifest> {
         ));
     }
     if st.predicate_type != PREDICATE_TYPE {
-        return Err(Error::Unsupported(format!(
-            "predicate type {:?}, expected {PREDICATE_TYPE:?}",
-            st.predicate_type
-        )));
+        return Err(Error::Unsupported(format!("predicate type {:?}, expected {PREDICATE_TYPE:?}", st.predicate_type)));
     }
     let [subject] = <[SubjectJson; 1]>::try_from(st.subject)
         .map_err(|v| malformed(format!("expected exactly one subject, got {}", v.len())))?;
-    let root_hex = subject
-        .digest
-        .get("sha256")
-        .ok_or_else(|| malformed("subject has no sha256 digest"))?;
+    let root_hex = subject.digest.get("sha256").ok_or_else(|| malformed("subject has no sha256 digest"))?;
     let root_digest = parse_digest("subject", root_hex)?;
 
-    let pred: PredicateJson = serde_json::from_value(st.predicate)
-        .map_err(|e| malformed(format!("predicate is not OMS v1.0: {e}")))?;
+    let pred: PredicateJson =
+        serde_json::from_str(st.predicate.get()).map_err(|e| malformed(format!("predicate is not OMS v1.0: {e}")))?;
     let ser = pred.serialization;
 
     let hash = match ser.hash_type.as_str() {
@@ -212,11 +208,7 @@ pub(crate) fn parse(payload: &[u8]) -> Result<SignedManifest> {
         serde_json::Value::Bool(_) => {}
         _ => return Err(malformed("allow_symlinks is not a boolean")),
     }
-    let ignore = ser
-        .ignore_paths
-        .iter()
-        .map(|p| paths::parse_ignore(p))
-        .collect::<Result<Vec<_>>>()?;
+    let ignore = ser.ignore_paths.iter().map(|p| paths::parse_ignore(p)).collect::<Result<Vec<_>>>()?;
 
     if pred.resources.is_empty() {
         return Err(malformed("manifest lists no files"));
@@ -231,10 +223,7 @@ pub(crate) fn parse(payload: &[u8]) -> Result<SignedManifest> {
     let mut files: BTreeMap<String, Expected> = BTreeMap::new();
     for r in &pred.resources {
         if r.algorithm != expected_alg {
-            return Err(malformed(format!(
-                "resource {:?} uses {:?}, expected {expected_alg:?}",
-                r.name, r.algorithm
-            )));
+            return Err(malformed(format!("resource {:?} uses {:?}, expected {expected_alg:?}", r.name, r.algorithm)));
         }
         let digest = parse_digest(&r.name, &r.digest)?;
         root.update(digest);
@@ -261,9 +250,7 @@ pub(crate) fn parse(payload: &[u8]) -> Result<SignedManifest> {
                 if path != SINGLE_FILE {
                     paths::validate_relative(path)?;
                 }
-                let entry = files
-                    .entry(path.to_owned())
-                    .or_insert_with(|| Expected::Shards(BTreeMap::new()));
+                let entry = files.entry(path.to_owned()).or_insert_with(|| Expected::Shards(BTreeMap::new()));
                 if let Expected::Shards(m) = entry {
                     m.insert((start, end), digest);
                 }
@@ -279,15 +266,7 @@ pub(crate) fn parse(payload: &[u8]) -> Result<SignedManifest> {
         return Err(malformed("single-file manifest lists more than one file"));
     }
 
-    Ok(SignedManifest {
-        model_name: subject.name,
-        root_digest,
-        method,
-        hash,
-        ignore,
-        single_file,
-        files,
-    })
+    Ok(SignedManifest { model_name: subject.name, root_digest, method, hash, ignore, single_file, files })
 }
 
 #[cfg(test)]
@@ -320,6 +299,33 @@ mod tests {
         assert_eq!(parse_shard_size(&n("300")).unwrap(), 300);
         for bad in ["0", "0.0", "300.5", "-1", "1e300"] {
             assert!(parse_shard_size(&n(bad)).is_err(), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod robustness {
+    use base64::Engine as _;
+
+    #[test]
+    fn parser_never_panics_on_mutated_payloads() {
+        let sig = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/sigs/dir-model.shards.sig"))
+            .unwrap();
+        let b: serde_json::Value = serde_json::from_slice(&sig).unwrap();
+        let payload =
+            base64::engine::general_purpose::STANDARD.decode(b["dsseEnvelope"]["payload"].as_str().unwrap()).unwrap();
+        super::parse(&payload).unwrap();
+        let mut x: u64 = 0x1234_5678_9abc_def1;
+        for _ in 0..20_000 {
+            let mut v = payload.clone();
+            for _ in 0..3 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                let i = (x as usize) % v.len();
+                v[i] = (x >> 32) as u8;
+            }
+            let _ = super::parse(&v);
         }
     }
 }

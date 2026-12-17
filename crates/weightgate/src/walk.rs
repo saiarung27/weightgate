@@ -60,11 +60,7 @@ pub(crate) fn walk(root: &Path, opts: &WalkOptions<'_>) -> Result<Vec<Found>> {
         return Err(Error::UnsafeLayout(format!("{} is a symlink", root.display())));
     }
     if ft.is_file() {
-        return Ok(vec![Found {
-            rel: SINGLE_FILE.to_owned(),
-            abs: root.to_path_buf(),
-            id: FileId::of(&meta),
-        }]);
+        return Ok(vec![Found { rel: SINGLE_FILE.to_owned(), abs: root.to_path_buf(), id: FileId::of(&meta) }]);
     }
     if !ft.is_dir() {
         return Err(Error::UnsafeLayout(format!("{} is not a file or folder", root.display())));
@@ -91,9 +87,9 @@ fn visit(
     for entry in entries {
         let entry = entry.map_err(|e| Error::io(dir.display(), e))?;
         let name = entry.file_name();
-        let name = name.to_str().ok_or_else(|| {
-            Error::UnsafeLayout(format!("a file name under {} is not UTF-8", dir.display()))
-        })?;
+        let name = name
+            .to_str()
+            .ok_or_else(|| Error::UnsafeLayout(format!("a file name under {} is not UTF-8", dir.display())))?;
         let rel = if prefix.is_empty() { name.to_owned() } else { format!("{prefix}/{name}") };
         // Same rules as manifest names, so every name on disk can match.
         paths::validate_relative(&rel).map_err(|_| Error::UnsafeLayout(format!("unusable file name {rel:?}")))?;

@@ -130,6 +130,8 @@ pub(crate) fn check_file(
     alg: HashAlg,
     sniff_name: &str,
 ) -> Result<Hashed> {
+    // A single-file model's manifest name is "."; messages use its file name.
+    let shown = if found.rel == crate::paths::SINGLE_FILE { sniff_name } else { found.rel.as_str() };
     let mut file = open_nofollow(found)?;
     let meta = file.metadata().map_err(|e| Error::io(&found.rel, e))?;
     if !meta.is_file() {
@@ -146,7 +148,7 @@ pub(crate) fn check_file(
         (Method::Shards { shard_size }, Expected::Shards(signed)) => {
             let ranges = shard_ranges(size, shard_size);
             if ranges.len() != signed.len() || ranges.iter().any(|r| !signed.contains_key(r)) {
-                return Err(Error::IntegrityMismatch(Mismatch::Shards(found.rel.clone())));
+                return Err(Error::IntegrityMismatch(Mismatch::Shards(shown.to_owned())));
             }
             ranges
         }
@@ -156,10 +158,8 @@ pub(crate) fn check_file(
     let mut seg = Segments::new(alg, ranges.clone());
     let licenses = {
         let mut tee = Tee { file: &mut file, seg: &mut seg };
-        // A single-file model's manifest name is "."; name it by its file.
-        let source = if found.rel == crate::paths::SINGLE_FILE { sniff_name } else { found.rel.as_str() };
         let claims = license::sniffer_for(sniff_name, &found.rel)
-            .map(|kind| license::sniff(kind, &mut tee, source))
+            .map(|kind| license::sniff(kind, &mut tee, shown))
             .unwrap_or_default();
         let mut buf = vec![0u8; BUF];
         loop {
@@ -181,7 +181,7 @@ pub(crate) fn check_file(
         Expected::Shards(signed) => ranges.iter().zip(&seg.done).all(|(r, got)| signed.get(r) == Some(got)),
     };
     if !ok {
-        return Err(Error::IntegrityMismatch(Mismatch::Digest(found.rel.clone())));
+        return Err(Error::IntegrityMismatch(Mismatch::Digest(shown.to_owned())));
     }
     Ok(Hashed { size, licenses })
 }

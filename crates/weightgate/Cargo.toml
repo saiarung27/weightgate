@@ -19,7 +19,7 @@ p256 = { version = "0.14.0", features = ["ecdsa", "pkcs8", "pem"] }
 p384 = { version = "0.14.0", features = ["ecdsa", "pkcs8", "pem"] }
 p521 = { version = "0.14.1", features = ["ecdsa", "pkcs8", "pem"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 thiserror = "2.0.21"
 

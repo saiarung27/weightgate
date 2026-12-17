@@ -62,13 +62,7 @@ pub(crate) struct Authenticated<'k> {
 
 /// DSSE pre-authentication encoding (DSSE v1.0.0 protocol).
 pub(crate) fn pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
-    let mut out = format!(
-        "DSSEv1 {} {} {} ",
-        payload_type.len(),
-        payload_type,
-        payload.len()
-    )
-    .into_bytes();
+    let mut out = format!("DSSEv1 {} {} {} ", payload_type.len(), payload_type, payload.len()).into_bytes();
     out.extend_from_slice(payload);
     out
 }
@@ -90,8 +84,8 @@ pub(crate) fn decode_b64(field: &str, s: &str) -> Result<Vec<u8>> {
 /// chains, Sigstore keyless material, transparency-log entries or message
 /// signatures are refused, not ignored.
 pub(crate) fn authenticate<'k>(bytes: &[u8], keys: &'k [TrustedKey]) -> Result<Authenticated<'k>> {
-    let bundle: BundleJson = serde_json::from_slice(bytes)
-        .map_err(|e| Error::MalformedSignature(format!("not a Sigstore bundle: {e}")))?;
+    let bundle: BundleJson =
+        serde_json::from_slice(bytes).map_err(|e| Error::MalformedSignature(format!("not a Sigstore bundle: {e}")))?;
 
     if bundle.media_type != BUNDLE_MEDIA_TYPE {
         return Err(Error::Unsupported(format!(
@@ -113,9 +107,7 @@ pub(crate) fn authenticate<'k>(bytes: &[u8], keys: &'k [TrustedKey]) -> Result<A
     if bundle.message_signature.is_some() {
         return Err(Error::Unsupported("message signatures are not OMS; expected a DSSE envelope".into()));
     }
-    let env = bundle
-        .dsse_envelope
-        .ok_or_else(|| Error::MalformedSignature("bundle has no DSSE envelope".into()))?;
+    let env = bundle.dsse_envelope.ok_or_else(|| Error::MalformedSignature("bundle has no DSSE envelope".into()))?;
     if env.payload_type != IN_TOTO_PAYLOAD_TYPE {
         return Err(Error::MalformedSignature(format!(
             "DSSE payload type {:?}, expected {IN_TOTO_PAYLOAD_TYPE:?}",
@@ -135,11 +127,7 @@ pub(crate) fn authenticate<'k>(bytes: &[u8], keys: &'k [TrustedKey]) -> Result<A
 
     // The hint narrows which trusted keys to try. It is not trusted on its
     // own: the signature check below is what authenticates.
-    let hint = vm
-        .public_key
-        .as_ref()
-        .and_then(|p| p.hint.as_deref())
-        .filter(|h| !h.is_empty());
+    let hint = vm.public_key.as_ref().and_then(|p| p.hint.as_deref()).filter(|h| !h.is_empty());
     let candidates: Vec<&TrustedKey> = match hint {
         Some(h) => {
             let h = h.to_ascii_lowercase();
@@ -160,9 +148,7 @@ pub(crate) fn authenticate<'k>(bytes: &[u8], keys: &'k [TrustedKey]) -> Result<A
             return Ok(Authenticated { payload, key });
         }
     }
-    Err(Error::UntrustedSignature(
-        "the DSSE signature does not verify under any trusted key".into(),
-    ))
+    Err(Error::UntrustedSignature("the DSSE signature does not verify under any trusted key".into()))
 }
 
 #[cfg(test)]
@@ -173,10 +159,7 @@ mod tests {
     fn pae_matches_dsse_spec_example() {
         // https://github.com/secure-systems-lab/dsse/blob/v1.0.0/protocol.md#test-vectors
         let got = pae("http://example.com/HelloWorld", b"hello world");
-        assert_eq!(
-            got,
-            b"DSSEv1 29 http://example.com/HelloWorld 11 hello world".to_vec()
-        );
+        assert_eq!(got, b"DSSEv1 29 http://example.com/HelloWorld 11 hello world".to_vec());
     }
 
     #[test]

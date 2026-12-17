@@ -87,10 +87,7 @@ impl LicensePolicy {
             }
             if let Some(allow) = &allow {
                 if !allow.contains(&c.id) {
-                    return Err(Error::LicenseRefused(format!(
-                        "{} ({}) is not in the allowed list",
-                        c.id, c.source
-                    )));
+                    return Err(Error::LicenseRefused(format!("{} ({}) is not in the allowed list", c.id, c.source)));
                 }
             }
         }
@@ -133,10 +130,7 @@ pub(crate) fn sniff<R: Read>(kind: Sniff, r: &mut R, source: &str) -> Vec<Licens
         .into_iter()
         .filter_map(|(field, value)| {
             let id = normalize(&value);
-            (!id.is_empty()).then(|| LicenseClaim {
-                id,
-                source: format!("{source}#{field}"),
-            })
+            (!id.is_empty()).then(|| LicenseClaim { id, source: format!("{source}#{field}") })
         })
         .collect()
 }
@@ -357,9 +351,7 @@ mod tests {
     use super::*;
 
     fn claims(ids: &[&str]) -> Vec<LicenseClaim> {
-        ids.iter()
-            .map(|id| LicenseClaim { id: (*id).into(), source: "t".into() })
-            .collect()
+        ids.iter().map(|id| LicenseClaim { id: (*id).into(), source: "t".into() }).collect()
     }
 
     #[test]
@@ -478,5 +470,56 @@ mod tests {
         let mut big = u64::MAX.to_le_bytes().to_vec();
         big.extend(b"{}");
         assert!(sniff(Sniff::Safetensors, &mut &big[..], "x").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod robustness {
+    use super::*;
+
+    /// xorshift64*, so the corpus is reproducible without a dependency.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+    }
+
+    fn mutate(rng: &mut Rng, base: &[u8]) -> Vec<u8> {
+        let mut v = base.to_vec();
+        for _ in 0..(1 + rng.next() % 8) {
+            if v.is_empty() {
+                break;
+            }
+            let i = (rng.next() as usize) % v.len();
+            match rng.next() % 4 {
+                0 => v[i] ^= 1 << (rng.next() % 8),
+                1 => v[i] = 0xff,
+                2 => v.truncate(i),
+                _ => v.insert(i, rng.next() as u8),
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn sniffers_never_panic_on_mutated_inputs() {
+        let gguf =
+            std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/models/single/tiny-llama.gguf"))
+                .unwrap();
+        let st =
+            std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/models/single/tiny.safetensors"))
+                .unwrap();
+        let card = b"---\nlicense: [mit, apache-2.0]\nlicense_name: x\n---\n".to_vec();
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..20_000 {
+            for (kind, base) in [(Sniff::Gguf, &gguf), (Sniff::Safetensors, &st), (Sniff::ModelCard, &card)] {
+                let input = mutate(&mut rng, base);
+                let _ = sniff(kind, &mut &input[..], "x");
+            }
+        }
     }
 }

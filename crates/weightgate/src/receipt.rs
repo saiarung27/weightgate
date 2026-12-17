@@ -64,11 +64,7 @@ impl SoftwareSigner {
 
 impl ReceiptSigner for SoftwareSigner {
     fn public_key_spki_der(&self) -> Vec<u8> {
-        self.key
-            .verifying_key()
-            .to_public_key_der()
-            .map(|d| d.as_bytes().to_vec())
-            .unwrap_or_default()
+        self.key.verifying_key().to_public_key_der().map(|d| d.as_bytes().to_vec()).unwrap_or_default()
     }
     fn sign(&self, message: &[u8]) -> std::result::Result<Vec<u8>, String> {
         let sig: p256::ecdsa::Signature = self.key.sign(message);
@@ -205,14 +201,7 @@ impl Gate {
         signer: &dyn ReceiptSigner,
     ) -> Result<Decision> {
         let (result, facts) = self.check_with_facts(model.as_ref(), signature.as_ref());
-        let receipt_json = issue(
-            &result,
-            facts.sha256,
-            self.policy_sha256(),
-            context,
-            signer,
-            SystemTime::now(),
-        )?;
+        let receipt_json = issue(&result, facts.sha256, self.policy_sha256(), context, signer, SystemTime::now())?;
         Ok(Decision { result, receipt_json })
     }
 }
@@ -283,11 +272,7 @@ pub fn issue(
                     sig_hex.clone().unwrap_or_else(|| hex::encode(Sha256::digest(b""))),
                 )]),
             },
-            (
-                "refused",
-                Some(Refusal { code: e.code().to_owned(), detail: e.to_string() }),
-                None,
-            ),
+            ("refused", Some(Refusal { code: e.code().to_owned(), detail: e.to_string() }), None),
         ),
     };
     let (outcome, refusal, model) = predicate_core;
@@ -346,8 +331,8 @@ pub fn verify_receipt(envelope_json: &[u8], key: &TrustedKey) -> Result<Verified
     if envelope_json.len() > MAX_RECEIPT_BYTES {
         return Err(Error::Receipt("receipt too large".into()));
     }
-    let env: Envelope = serde_json::from_slice(envelope_json)
-        .map_err(|e| Error::Receipt(format!("not a DSSE envelope: {e}")))?;
+    let env: Envelope =
+        serde_json::from_slice(envelope_json).map_err(|e| Error::Receipt(format!("not a DSSE envelope: {e}")))?;
     if env.payload_type != IN_TOTO_PAYLOAD_TYPE {
         return Err(Error::Receipt("unexpected payload type".into()));
     }
@@ -355,7 +340,8 @@ pub fn verify_receipt(envelope_json: &[u8], key: &TrustedKey) -> Result<Verified
         return Err(Error::Receipt("expected exactly one signature".into()));
     }
     let payload = bundle::decode_b64("receipt payload", &env.payload).map_err(|e| Error::Receipt(e.to_string()))?;
-    let sig = bundle::decode_b64("receipt signature", &env.signatures[0].sig).map_err(|e| Error::Receipt(e.to_string()))?;
+    let sig =
+        bundle::decode_b64("receipt signature", &env.signatures[0].sig).map_err(|e| Error::Receipt(e.to_string()))?;
     if !key.verify_der(&bundle::pae(&env.payload_type, &payload), &sig) {
         return Err(Error::Receipt("receipt signature does not verify under the given key".into()));
     }
@@ -365,6 +351,7 @@ pub fn verify_receipt(envelope_json: &[u8], key: &TrustedKey) -> Result<Verified
         return Err(Error::Receipt("not a weightgate receipt".into()));
     }
     let [subject] = <[Subject; 1]>::try_from(st.subject).map_err(|_| Error::Receipt("expected one subject".into()))?;
-    let subject_sha256 = subject.digest.get("sha256").cloned().ok_or_else(|| Error::Receipt("subject has no sha256".into()))?;
+    let subject_sha256 =
+        subject.digest.get("sha256").cloned().ok_or_else(|| Error::Receipt("subject has no sha256".into()))?;
     Ok(VerifiedReceipt { subject_name: subject.name, subject_sha256, predicate: st.predicate })
 }

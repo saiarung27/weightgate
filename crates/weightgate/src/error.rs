@@ -78,10 +78,7 @@ impl Error {
     }
 
     pub(crate) fn io(path: impl fmt::Display, source: std::io::Error) -> Self {
-        Error::Io {
-            path: path.to_string(),
-            source,
-        }
+        Error::Io { path: path.to_string(), source }
     }
 }
 

@@ -73,10 +73,8 @@ fn structural_lies_are_rejected() {
     let mut res = dir_resources();
     res[0].1 = res[0].1.to_uppercase();
     let mut st = statement(&[], files_ser());
-    st["predicate"]["resources"] = json!(res
-        .iter()
-        .map(|(n, d)| json!({"name": n, "algorithm": "sha256", "digest": d}))
-        .collect::<Vec<_>>());
+    st["predicate"]["resources"] =
+        json!(res.iter().map(|(n, d)| json!({"name": n, "algorithm": "sha256", "digest": d})).collect::<Vec<_>>());
     assert!(matches!(check_crafted(&st).unwrap_err(), Error::MalformedSignature(_)));
 
     // Algorithm that does not match the declared hash type.
@@ -122,17 +120,47 @@ fn ignore_paths_cannot_escape_or_hide_signed_files() {
     assert!(matches!(err, Error::IntegrityMismatch(Mismatch::Missing(_))), "{err}");
 }
 
+fn sign_raw(raw: &str) -> serde_json::Value {
+    use base64::Engine as _;
+    use p256::ecdsa::signature::Signer as _;
+    use p256::pkcs8::DecodePrivateKey;
+    let st: serde_json::Value = serde_json::from_str(raw).unwrap();
+    let mut b = sign_statement(&st, "p256");
+    let sk = p256::ecdsa::SigningKey::from_pkcs8_pem(&priv_pem("p256")).unwrap();
+    let t = "application/vnd.in-toto+json";
+    let mut pae = format!("DSSEv1 {} {} {} ", t.len(), t, raw.len()).into_bytes();
+    pae.extend_from_slice(raw.as_bytes());
+    let sig: p256::ecdsa::Signature = sk.sign(&pae);
+    let b64 = base64::engine::general_purpose::STANDARD;
+    b["dsseEnvelope"]["payload"] = b64.encode(raw.as_bytes()).into();
+    b["dsseEnvelope"]["signatures"][0]["sig"] = b64.encode(sig.to_der().as_bytes()).into();
+    b
+}
+
+#[test]
+fn duplicate_keys_inside_the_predicate_are_rejected() {
+    let st = statement(&dir_resources(), files_ser());
+    let raw = serde_json::to_string(&st).unwrap();
+    for (from, to) in [
+        ("\"method\":", "\"method\":\"shards\",\"method\":"),
+        ("\"resources\":", "\"resources\":[],\"resources\":"),
+        ("\"digest\":\"", "\"digest\":\"00\",\"digest\":\""),
+    ] {
+        assert!(raw.contains(from), "{from}");
+        let td = tempfile::tempdir().unwrap();
+        let sig = write_json(td.path(), "dup.sig", &sign_raw(&raw.replacen(from, to, 1)));
+        let err = gate(&["p256"]).check(fx("models/dir-model"), &sig).unwrap_err();
+        assert!(matches!(err, Error::MalformedSignature(_)), "{to}: {err}");
+    }
+}
+
 #[test]
 fn duplicate_json_keys_are_rejected() {
     // Parsers disagree on duplicate keys (Python keeps the last one). Refuse
     // them so a payload cannot mean different things to different tools.
     let st = statement(&dir_resources(), files_ser());
     let mut raw = serde_json::to_string(&st).unwrap();
-    raw = raw.replacen(
-        "\"predicateType\":",
-        "\"predicateType\":\"https://example.com/other\",\"predicateType\":",
-        1,
-    );
+    raw = raw.replacen("\"predicateType\":", "\"predicateType\":\"https://example.com/other\",\"predicateType\":", 1);
     // Sign the raw bytes with duplicates intact.
     let bundle = {
         let mut b = sign_statement(&st, "p256");
@@ -202,11 +230,13 @@ fn blake3_shards_verify_and_catch_boundary_truncation() {
 
 #[test]
 fn bad_shard_names_and_sizes_are_rejected() {
-    for (name, size) in [("a:00:10", json!(300)), ("a:10:5", json!(300)), ("a:1", json!(300)), ("a:0:10", json!(300.5))] {
+    for (name, size) in [("a:00:10", json!(300)), ("a:10:5", json!(300)), ("a:1", json!(300)), ("a:0:10", json!(300.5))]
+    {
         let ser = json!({"method": "shards", "hash_type": "sha256", "shard_size": size, "allow_symlinks": false});
         let mut st = statement(&[], files_ser());
         st["predicate"]["serialization"] = ser;
-        st["predicate"]["resources"] = json!([{"name": name, "algorithm": "sha256-sharded-300", "digest": "00".repeat(32)}]);
+        st["predicate"]["resources"] =
+            json!([{"name": name, "algorithm": "sha256-sharded-300", "digest": "00".repeat(32)}]);
         // Recompute the subject so only the shard name/size is wrong.
         st["subject"][0]["digest"]["sha256"] = sha256_hex(&[0u8; 32]).into();
         let err = check_crafted(&st).unwrap_err();
