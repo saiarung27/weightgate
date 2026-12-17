@@ -13,10 +13,12 @@ cargo build --release -p weightgate-cli
 .venv/bin/python tools/differential.py --iterations 2000 --seed 7
 ```
 
-Keyless changes should pass the Sigstore conformance cases:
+Keyless changes should pass the Sigstore conformance cases. The tested commit is
+`c1624868f2fc2ad15a67159304d70e8d74703294` (conformance v0.0.30+):
 
 ```sh
 git clone https://github.com/sigstore/sigstore-conformance /tmp/conformance
+git -C /tmp/conformance checkout c1624868f2fc2ad15a67159304d70e8d74703294
 WEIGHTGATE_SIGSTORE_CONFORMANCE=/tmp/conformance/test/assets/bundle-verify \
   cargo test -p weightgate --lib conformance -- --nocapture
 ```
@@ -27,10 +29,16 @@ Parser changes should survive a fuzz run (`cargo install cargo-fuzz`; on stable 
 fuzz/seed.sh && cd fuzz && cargo fuzz run manifest corpus/manifest -- -max_total_time=120
 ```
 
-Before sending a pull request:
+This repository runs no CI. Before sending a pull request, run:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+tools/check.sh          # format, lints, all tests including C and Java
+tools/check.sh --full   # plus conformance, differential and fuzzing
+```
+
+Anything `--full` cannot run is listed as SKIPPED at the end. The Swift package and the iOS and Android builds need a Mac with Xcode or the Android NDK:
+
+```sh
+tools/build-xcframework.sh --macos && (cd bindings/swift && swift test)
+ANDROID_NDK_HOME=/path/to/ndk tools/build-android.sh target/android-jni
 ```

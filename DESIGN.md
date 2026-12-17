@@ -169,7 +169,7 @@ which the reference can't verify (below).
 ## Sigstore conformance
 
 The keyless path is checked against the Sigstore conformance suite's
-`bundle-verify` cases (pinned in CI). All 16 DSSE-with-certificate cases,
+`bundle-verify` cases, at the commit named in CONTRIBUTING.md. All 16 DSSE-with-certificate cases,
 the shape OMS keyless signing produces, pass through weightgate's own layer.
 Through the linked `sigstore-verify` 0.18.0, 77 of 80 cases pass. The other
 3 are message signatures (hashedrekord) over SHA-384 digests, added to the

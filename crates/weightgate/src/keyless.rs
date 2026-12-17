@@ -203,7 +203,7 @@ fn subject_digest(payload: &[u8]) -> Result<String> {
 
 /// Runs the Sigstore conformance suite's `bundle-verify` cases. Set
 /// `WEIGHTGATE_SIGSTORE_CONFORMANCE` to a checkout's
-/// `test/assets/bundle-verify` folder (CI pins the commit).
+/// `test/assets/bundle-verify` folder (CONTRIBUTING.md names the tested commit).
 ///
 /// * Every case goes through the exact `sigstore-verify` build weightgate
 ///   links, the way the official adapter calls it.
@@ -296,7 +296,7 @@ mod conformance {
     #[test]
     fn sigstore_conformance_bundle_verify() {
         let Some(base) = std::env::var_os("WEIGHTGATE_SIGSTORE_CONFORMANCE").map(PathBuf::from) else {
-            eprintln!("WEIGHTGATE_SIGSTORE_CONFORMANCE not set; skipping (CI runs this)");
+            eprintln!("WEIGHTGATE_SIGSTORE_CONFORMANCE not set; skipping (see CONTRIBUTING.md)");
             return;
         };
         let mut cases: Vec<PathBuf> = std::fs::read_dir(&base)

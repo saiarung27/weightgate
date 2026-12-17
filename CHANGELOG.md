@@ -15,5 +15,6 @@ First version.
 - Policy `ignore_paths` (like the reference CLI's `--ignore-paths`).
 - Two-step receipts (`PendingReceipt`) for platform keys behind a biometric prompt.
 - Java/Kotlin API for Android (JNI, AAR with R8 rules) and Swift package for iOS/macOS (Secure Enclave receipt signer).
-- Six cargo-fuzz targets; CI fuzzing on every push and nightly.
+- Six cargo-fuzz targets with a seed script.
+- `tools/check.sh` runs every check locally; the repository ships no CI.
 - Release workflow: CLI binaries, C libraries, XCFramework, AAR; checksums signed with Sigstore; GitHub build-provenance attestations.

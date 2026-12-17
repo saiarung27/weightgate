@@ -76,7 +76,7 @@ final class WeightgateTests: XCTestCase {
     }
 
     func testSecKeySignerWithSoftwareKey() throws {
-        // A software SecKey stands in for the Secure Enclave (unavailable on CI).
+        // A software SecKey stands in for the Secure Enclave (not on every Mac).
         let attrs: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits as String: 256]
         var err: Unmanaged<CFError>?
         let sk = try XCTUnwrap(SecKeyCreateRandomKey(attrs as CFDictionary, &err))

@@ -1,6 +1,6 @@
 # weightgate: check a model before your app loads it
 
-[![CI](https://github.com/saiarung27/weightgate/actions/workflows/ci.yml/badge.svg)](https://github.com/saiarung27/weightgate/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Apps are starting to ship their own small open-weight models, downloaded after install and kept on the device. Anything that can write to that folder can swap the model, or add a file the loader will pick up, and nothing notices.
 
@@ -155,15 +155,14 @@ A receipt is an in-toto statement in a DSSE envelope, signed with ECDSA P-256, t
   - All 16 cases in the DSSE-with-certificate form that OMS keyless signing produces pass through weightgate's own keyless layer.
   - 77 of 80 cases pass through the linked `sigstore-verify` build.
   - The other 3 are plain message signatures over SHA-384, added to the suite in December 2026. `sigstore-verify` 0.18.0 doesn't handle them yet, and OMS never produces them. The test fails if they start passing, so the exception doesn't go stale.
-- **Differential test.** [`tools/differential.py`](tools/differential.py) applies random tampering and checks that weightgate and the reference accept and refuse exactly the same cases. 9,400 cases so far with no disagreements; CI runs 3,000 more on every push.
-- **Live keyless signing.** On every push to `main`, CI signs a model keylessly with its own workflow identity on Sigstore's public-good instance and checks that weightgate accepts it, and refuses it when the policy expects another identity.
+- **Differential test.** [`tools/differential.py`](tools/differential.py) applies random tampering and checks that weightgate and the reference accept and refuse exactly the same cases. 12,400 cases so far with no disagreements.
 - **Adversarial manifests.** Signatures from a trusted key over hostile manifests are refused: path traversal, duplicate entries, lying root digests, duplicate JSON keys, bad shard names.
-- **Fuzzing.** Six coverage-guided fuzz targets cover the bundle, keyless, manifest, license, receipt and policy parsers. In development they ran about 60 million inputs with no crash. CI fuzzes each target with AddressSanitizer on every push, and for 20 minutes each night.
+- **Fuzzing.** Six coverage-guided fuzz targets cover the bundle, keyless, manifest, license, receipt and policy parsers. In development they ran about 60 million inputs with no crash.
 - **Mutation checks.** Switching off any one of the digest, signature, extra-file, shard-layout, issuer, identity or regex-anchoring checks makes the suite fail.
 - **Platform APIs.**
   - The C interface is tested by a C program built with `-Wall -Wextra -Werror -pedantic`.
   - The Java API is tested on a JVM, including 16 concurrent checks.
-  - The Swift package's XCTest suite and the iOS and Android builds run on GitHub's macOS and Linux runners.
+  - The Swift package, the iOS build and the Android build are not tested in this repository. They need a Mac with Xcode or the Android NDK; `tools/build-xcframework.sh`, `tools/build-android.sh` and `swift test` in `bindings/swift` build and test them.
 
 The work also turned up quirks in the reference 1.1.1, listed in [DESIGN.md](DESIGN.md#reference-quirks).
 
@@ -195,7 +194,10 @@ Rust 1.88 or newer:
 ```sh
 cargo test --workspace                       # unit, interop, keyless, adversarial, CLI, C and Java tests
 cargo build --release -p weightgate-cli      # target/release/weightgate
+tools/check.sh                               # every check this repository relies on (see CONTRIBUTING.md)
 ```
+
+This repository does not run CI. Wire `tools/check.sh` into whichever CI you use.
 
 ## License
 
