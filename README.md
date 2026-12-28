@@ -2,6 +2,8 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+> **Status: early, v0.1.0 and unreleased.** Treat this as early security software, not a finished product: read [Not covered](#not-covered) and the threat model in [DESIGN.md](DESIGN.md) before you rely on it. This repository ships no CI by design; `tools/check.sh` runs every check locally.
+
 Apps are starting to ship their own small open-weight models, downloaded after install and kept on the device. Anything that can write to that folder can swap the model, or add a file the loader will pick up, and nothing notices.
 
 weightgate checks the model on the device, right before it loads:
